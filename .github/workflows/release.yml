@@ -9,7 +9,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             ext: ''
             archive: tar.gz
@@ -62,6 +62,17 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }}
         env:
           RUSTFLAGS: ${{ matrix.target == 'x86_64-unknown-linux-gnu' && '-C target-cpu=x86-64' || '' }}
+      - name: Verify x86-64 ISA baseline
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          binary="target/${{ matrix.target }}/release/alfred-alias"
+          notes="$(readelf -n "$binary")"
+          if grep -Eq 'x86-64-v[234]' <<< "$notes"; then
+            echo "Release binary requires a newer ISA than x86-64 baseline:" >&2
+            grep 'x86 ISA needed' <<< "$notes" >&2
+            exit 1
+          fi
       - name: Package Unix
         if: runner.os != 'Windows'
         shell: bash
