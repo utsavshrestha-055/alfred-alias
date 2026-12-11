@@ -1,0 +1,112 @@
+use anyhow::{Result, bail};
+use clap::ValueEnum;
+use std::{collections::BTreeMap, path::PathBuf};
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Shell {
+    Bash,
+    Zsh,
+    Fish,
+    Powershell,
+}
+
+impl Shell {
+    pub fn name(self) -> &'static str {
+        match self {
+            Shell::Bash => "bash",
+            Shell::Zsh => "zsh",
+            Shell::Fish => "fish",
+            Shell::Powershell => "powershell",
+        }
+    }
+
+    /// Guess the user's shell from the environment.
+    pub fn detect() -> Result<Shell> {
+        if cfg!(windows) {
+            return Ok(Shell::Powershell);
+        }
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        match shell.rsplit('/').next().unwrap_or("") {
+            "zsh" => Ok(Shell::Zsh),
+            "bash" => Ok(Shell::Bash),
+            "fish" => Ok(Shell::Fish),
+            other => bail!(
+                "unsupported shell `{other}`. Try: alfred-alias setup <bash|zsh|fish|powershell>"
+            ),
+        }
+    }
+
+    /// The startup file for this shell.
+    /// (On macOS, bash users may want ~/.bash_profile instead.)
+    pub fn rc_file(self) -> Option<PathBuf> {
+        let home = dirs::home_dir()?;
+        Some(match self {
+            Shell::Zsh => home.join(".zshrc"),
+            Shell::Bash => home.join(".bashrc"),
+            Shell::Fish => home.join(".config/fish/config.fish"),
+            Shell::Powershell if cfg!(windows) => dirs::document_dir()?
+                .join("PowerShell")
+                .join("Microsoft.PowerShell_profile.ps1"),
+            Shell::Powershell => home.join(".config/powershell/Microsoft.PowerShell_profile.ps1"),
+        })
+    }
+
+    /// The single line we add to the startup file.
+    pub fn init_line(self) -> &'static str {
+        match self {
+            Shell::Zsh => r#"eval "$(alfred-alias init zsh)""#,
+            Shell::Bash => r#"eval "$(alfred-alias init bash)""#,
+            Shell::Fish => "alfred-alias init fish | source",
+            Shell::Powershell => "alfred-alias init powershell | Out-String | Invoke-Expression",
+        }
+    }
+
+    /// A tiny wrapper so aliases reload right after every alfred-alias command.
+    pub fn wrapper(self) -> String {
+        match self {
+            Shell::Bash | Shell::Zsh => format!(
+                r#"alfred-alias() {{
+  command alfred-alias "$@" || return $?
+  case "$1" in rm|remove) unalias "$2" 2>/dev/null ;; esac
+  eval "$(command alfred-alias init {})"
+}}
+"#,
+                self.name()
+            ),
+            Shell::Fish => "function alfred-alias\n    command alfred-alias $argv; or return $status\n    command alfred-alias init fish | source\nend\n".to_string(),
+            Shell::Powershell => String::new(), // exercise for later!
+        }
+    }
+
+    /// Turn our aliases into code this shell understands.
+    pub fn render(self, aliases: &BTreeMap<String, String>) -> String {
+        let mut out = String::new();
+        for (name, cmd) in aliases {
+            let line = match self {
+                Shell::Bash | Shell::Zsh => {
+                    format!("alias {name}='{}'\n", cmd.replace('\'', r"'\''"))
+                }
+                Shell::Fish => format!(
+                    "alias {name} '{}'\n",
+                    cmd.replace('\\', r"\\").replace('\'', r"\'")
+                ),
+                // PowerShell aliases can't carry arguments, so we use functions
+                Shell::Powershell => format!("function global:{name} {{ {cmd} @args }}\n"),
+            };
+            out.push_str(&line);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_single_quotes_for_zsh() {
+        let mut m = BTreeMap::new();
+        m.insert("hi".to_string(), "echo 'yo'".to_string());
+        assert_eq!(Shell::Zsh.render(&m), "alias hi='echo '\\''yo'\\'''\n");
+    }
+}

@@ -1,0 +1,105 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ''
+            archive: tar.gz
+          - runner: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+            archive: tar.gz
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            ext: ''
+            archive: tar.gz
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            ext: ''
+            archive: tar.gz
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            archive: zip
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Validate release tag
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - name: Sync crate version with release tag
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            !done && /^version = / { $0 = "version = \"" ver "\""; done = 1 }
+            { print }
+          ' Cargo.toml > Cargo.toml.tmp && mv Cargo.toml.tmp Cargo.toml
+          awk -v ver="$version" '
+            in_pkg && /^version = / { $0 = "version = \"" ver "\""; in_pkg = 0 }
+            /^name = "alfred-alias"$/ { in_pkg = 1 }
+            { print }
+          ' Cargo.lock > Cargo.lock.tmp && mv Cargo.lock.tmp Cargo.lock
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: ${{ matrix.target }}
+      - if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: cargo build --release --target ${{ matrix.target }}
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      - if: matrix.target != 'aarch64-unknown-linux-gnu'
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME}"
+          name="alfred-alias-${version}-${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/alfred-alias" "$name"
+          tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name" "$name.tar.gz" > "SHA256SUMS-${{ matrix.target }}"
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "alfred-alias-$env:GITHUB_REF_NAME-${{ matrix.target }}.exe"
+          Copy-Item "target/${{ matrix.target }}/release/alfred-alias.exe" $name
+          Compress-Archive $name "$name.zip"
+          (Get-FileHash $name -Algorithm SHA256).Hash.ToLower() + "  $name" | Set-Content "SHA256SUMS-${{ matrix.target }}"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Add-Content "SHA256SUMS-${{ matrix.target }}"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            alfred-alias-*
+            SHA256SUMS-${{ matrix.target }}
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          path: artifacts
+          pattern: release-*
+          merge-multiple: true
+      - name: Combine checksums
+        run: cat artifacts/SHA256SUMS-* | sort -u > artifacts/SHA256SUMS
+      - uses: softprops/action-gh-release@v3.0.1
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/alfred-alias-*
+            artifacts/SHA256SUMS
+          fail_on_unmatched_files: true

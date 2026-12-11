@@ -1,0 +1,24 @@
+[package]
+name = "alfred-alias"
+version = "0.1.11"
+edition = "2024"
+description = "A cross-platform shell alias manager for bash, zsh, fish, and PowerShell"
+license = "MIT"
+repository = "https://github.com/utsavshrestha-055/alfred-alias"
+readme = "README.md"
+keywords = ["alias", "shell", "cli", "productivity"]
+categories = ["command-line-utilities", "config"]
+rust-version = "1.85"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+colored = "3.1.1"
+console = "0.16.1"
+dialoguer = "0.12.1"
+dirs = "7.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+semver = "1.0"
+sha2 = "0.10"
+ureq = { version = "2.12", features = ["json"] }

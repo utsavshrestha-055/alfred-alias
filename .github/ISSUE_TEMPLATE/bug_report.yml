@@ -1,0 +1,16 @@
+name: Bug report
+description: Report a problem
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include the command and the expected result.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+    validations:
+      required: true
