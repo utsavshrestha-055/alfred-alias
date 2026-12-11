@@ -123,9 +123,11 @@ step '5/5' 'Verifying SHA-256 checksum and installing...'
 ) || fail "SHA-256 checksum verification failed for $ASSET."
 ok 'Checksum verified (SHA-256)'
 
+# curl creates the downloaded file without its executable bit.
+chmod 755 "$TMP/$ASSET"
 if ! INSTALLED_VER=$("$TMP/$ASSET" --version); then
-  fail 'The downloaded binary cannot run on this CPU.' \
-    'The release may require CPU instructions that your machine does not support.'
+  fail 'The downloaded binary could not be started.' \
+    'Check that the CPU supports the binary and that execution is permitted.'
 fi
 mkdir -p "$DEST"
 install -m 755 "$TMP/$ASSET" "$DEST/alfred-alias"
