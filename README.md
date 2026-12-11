@@ -28,8 +28,9 @@ The CLI uses a dark Gotham-inspired color palette by default (you can switch col
 5. [Updating](#updating)
 6. [Where your files are stored](#where-your-files-are-stored)
 7. [Uninstall (all systems)](#uninstall-all-systems)
-8. [Troubleshooting](#troubleshooting)
-9. [Contributing & License](#contributing--license)
+8. [Verify & debug profile loading](#verify--debug-profile-loading)
+9. [Troubleshooting](#troubleshooting)
+10. [Contributing & License](#contributing--license)
 
 ---
 
@@ -169,7 +170,7 @@ If you use a specific shell—or want to set up multiple shells on the same mach
 | **Zsh** | `alfred-alias setup zsh` | `~/.zshrc` | `eval "$(alfred-alias init zsh)"` |
 | **Bash** | `alfred-alias setup bash` | `~/.bashrc` | `eval "$(alfred-alias init bash)"` |
 | **Fish** | `alfred-alias setup fish` | `~/.config/fish/config.fish` | `alfred-alias init fish \| source` |
-| **PowerShell (Windows)** | `alfred-alias setup powershell` | `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` | `alfred-alias init powershell \| Out-String \| Invoke-Expression` |
+| **PowerShell (Windows 5.1 & 7+)** | `alfred-alias setup powershell` | Both `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` (PS 7+) and `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1` (PS 5.1) | `alfred-alias init powershell \| Out-String \| Invoke-Expression` |
 | **PowerShell (macOS/Linux)** | `alfred-alias setup powershell` | `~/.config/powershell/Microsoft.PowerShell_profile.ps1` | `alfred-alias init powershell \| Out-String \| Invoke-Expression` |
 
 ### Activate it
@@ -187,7 +188,11 @@ Close your terminal and **open a new terminal window** (or reload your profile r
   ```sh
   echo 'if [ -f ~/.bashrc ]; then source ~/.bashrc; fi' >> ~/.bash_profile
   ```
-- **PowerShell:**
+- **PowerShell (Windows):**
+  - Windows has **two** separate PowerShell versions with separate profile files:
+    - **Windows PowerShell 5.1** (built into Windows): `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`
+    - **PowerShell 7+** (`pwsh`): `Documents\PowerShell\Microsoft.PowerShell_profile.ps1`
+  - `alfred-alias setup` configures **both** profiles automatically so your aliases work no matter which PowerShell window or editor terminal you open.
   - If opening a new PowerShell window shows a script execution error, check `Get-ExecutionPolicy -List` and run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
   - PowerShell aliases are created as functions so arguments pass through cleanly. Unlike bash/zsh/fish, PowerShell does not auto-reload aliases mid-session—after adding, editing, or removing an alias, run `. $PROFILE` or open a new PowerShell window.
 
@@ -291,7 +296,7 @@ Open your shell's config file and delete the `# added by alfred-alias` comment a
   # added by alfred-alias
   alfred-alias init fish | source
   ```
-- **Windows — PowerShell:** run `notepad $PROFILE` in PowerShell (edits `Documents\PowerShell\Microsoft.PowerShell_profile.ps1`) and remove:
+- **Windows — PowerShell:** open whichever profile(s) you use (`notepad $PROFILE` inside PowerShell, or check both `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` for PS 7+ and `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1` for PS 5.1) and remove:
   ```powershell
   # added by alfred-alias
   alfred-alias init powershell | Out-String | Invoke-Expression
@@ -333,6 +338,93 @@ Skip this step if you might reinstall later and want to keep your aliases.
   ```
 
 Finally, **close and reopen your terminal** so any aliases loaded in the current window are cleared.
+
+---
+
+## Verify & debug profile loading
+
+If you added an alias (for example `pa`) and your terminal says `command not found` or `is not recognized as the name of a cmdlet`, walk through these checks for your OS to see exactly where loading stopped.
+
+### 1. Quick sanity check (all systems)
+
+Confirm `alfred-alias` itself works, your alias is saved, and it can generate shell code:
+
+```sh
+alfred-alias --version
+alfred-alias list
+```
+
+If `alfred-alias --version` fails, `alfred-alias` is not on your `PATH` yet (see [Step 1: Install](#step-1-install)). If your alias isn't in `alfred-alias list`, add it first with `alfred-alias add ...`.
+
+### 2. Windows (PowerShell 5.1 & PowerShell 7+)
+
+The most common Windows issue is editing or checking the wrong PowerShell profile, or PowerShell's execution policy blocking profile scripts.
+
+1. **Check which PowerShell version and exact `$PROFILE` path your current window uses:**
+   ```powershell
+   $PSVersionTable.PSVersion
+   $PROFILE
+   ```
+   - Version `5.1.x` loads `...\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`.
+   - Version `7.x` loads `...\Documents\PowerShell\Microsoft.PowerShell_profile.ps1`.
+   - *(Note: If you use OneDrive folder backup, `Documents` may live under `OneDrive\Documents`—`$PROFILE` always points to the right one.)*
+
+2. **Check whether the active `$PROFILE` exists and contains `alfred-alias`:**
+   ```powershell
+   Test-Path $PROFILE
+   Get-Content $PROFILE
+   ```
+   You should see:
+   ```powershell
+   # added by alfred-alias
+   alfred-alias init powershell | Out-String | Invoke-Expression
+   ```
+   - If `Test-Path $PROFILE` is `False` or those lines are missing, run `alfred-alias setup powershell` (or add them directly to `$PROFILE`), then reload:
+     ```powershell
+     . $PROFILE
+     ```
+
+3. **Check if Windows PowerShell is blocking profile scripts from running:**
+   ```powershell
+   Get-ExecutionPolicy -List
+   ```
+   If `CurrentUser` (and `LocalMachine`) is `Restricted` or `Undefined`, PowerShell skips or blocks `$PROFILE` on startup. Allow local scripts for your user once, then reload:
+   ```powershell
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   . $PROFILE
+   ```
+
+4. **Confirm your alias is actually loaded in the current session:**
+   ```powershell
+   alfred-alias init powershell
+   Get-Command <your-alias-name>
+   ```
+   `Get-Command <your-alias-name>` should show `CommandType: Function`. Remember to run `. $PROFILE` (or open a new window) whenever you add or edit aliases in PowerShell.
+
+### 3. macOS & Linux (Zsh, Bash, Fish)
+
+1. **Check which shell you are actually running:**
+   ```sh
+   echo "$SHELL"
+   ps -p $$
+   ```
+
+2. **Check that your startup file contains the `alfred-alias` line:**
+   - **Zsh:** `grep -n alfred-alias ~/.zshrc`
+   - **Bash (Linux):** `grep -n alfred-alias ~/.bashrc`
+   - **Bash (macOS):** `grep -n alfred-alias ~/.bashrc ~/.bash_profile` *(macOS Terminal starts login shells, which read `~/.bash_profile` instead of `~/.bashrc`; add `if [ -f ~/.bashrc ]; then source ~/.bashrc; fi` to `~/.bash_profile` if needed)*
+   - **Fish:** `grep -n alfred-alias ~/.config/fish/config.fish`
+
+   If nothing matches, run `alfred-alias setup` (or `alfred-alias setup <zsh|bash|fish>`).
+
+3. **Reload your profile manually to catch any errors:**
+   - **Zsh:** `source ~/.zshrc`
+   - **Bash:** `source ~/.bashrc` *(or `source ~/.bash_profile` on macOS)*
+   - **Fish:** `source ~/.config/fish/config.fish`
+
+4. **Confirm the alias is active in memory:**
+   - **Zsh / Bash:** `type <your-alias-name>`
+   - **Fish:** `functions <your-alias-name>`
 
 ---
 

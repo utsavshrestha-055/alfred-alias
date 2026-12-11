@@ -69,38 +69,52 @@ pub fn init(shell: Shell) -> Result<()> {
     Ok(())
 }
 
-/// One-time setup: add the init line to the shell's startup file.
+/// One-time setup: add the init line to the shell's startup file(s).
 pub fn setup(shell: Option<Shell>) -> Result<()> {
     let shell = match shell {
         Some(s) => s,
         None => Shell::detect()?,
     };
-    let rc = shell
-        .rc_file()
+    let targets = shell
+        .rc_files()
         .context("could not locate your shell config file")?;
     let line = shell.init_line();
+    let mut added_any = false;
 
-    let existing = fs::read_to_string(&rc).unwrap_or_default();
-    if existing.contains(line) {
+    for rc in &targets {
+        let existing = fs::read_to_string(rc).unwrap_or_default();
+        if existing.contains(line) {
+            println!(
+                "{} already set up in {}",
+                theme::success_label(),
+                theme::accent(rc.display().to_string())
+            );
+            continue;
+        }
+
+        if let Some(dir) = rc.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(rc)?;
+        writeln!(file, "\n# added by alfred-alias\n{line}")?;
+
         println!(
-            "{} already set up in {}",
+            "{} added to {}",
             theme::success_label(),
             theme::accent(rc.display().to_string())
         );
-        return Ok(());
+        added_any = true;
     }
 
-    if let Some(dir) = rc.parent() {
-        fs::create_dir_all(dir)?;
+    if added_any {
+        if matches!(shell, Shell::Powershell) {
+            println!(
+                "{}",
+                theme::muted("Run `. $PROFILE` or open a new PowerShell window to activate it.")
+            );
+        } else {
+            println!("{}", theme::muted("Open a new terminal to activate it."));
+        }
     }
-    let mut file = fs::OpenOptions::new().create(true).append(true).open(&rc)?;
-    writeln!(file, "\n# added by alfred-alias\n{line}")?;
-
-    println!(
-        "{} added to {}",
-        theme::success_label(),
-        theme::accent(rc.display().to_string())
-    );
-    println!("{}", theme::muted("Open a new terminal to activate it."));
     Ok(())
 }

@@ -1,6 +1,9 @@
 use anyhow::{Result, bail};
 use clap::ValueEnum;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Shell {
@@ -36,18 +39,23 @@ impl Shell {
         }
     }
 
-    /// The startup file for this shell.
+    /// Startup files for this shell.
+    /// On Windows, PowerShell 7+ and Windows PowerShell 5.1 use different profile paths,
+    /// so we configure both to avoid aliases disappearing across PowerShell hosts.
     /// (On macOS, bash users may want ~/.bash_profile instead.)
-    pub fn rc_file(self) -> Option<PathBuf> {
+    pub fn rc_files(self) -> Option<Vec<PathBuf>> {
         let home = dirs::home_dir()?;
         Some(match self {
-            Shell::Zsh => home.join(".zshrc"),
-            Shell::Bash => home.join(".bashrc"),
-            Shell::Fish => home.join(".config/fish/config.fish"),
-            Shell::Powershell if cfg!(windows) => dirs::document_dir()?
-                .join("PowerShell")
-                .join("Microsoft.PowerShell_profile.ps1"),
-            Shell::Powershell => home.join(".config/powershell/Microsoft.PowerShell_profile.ps1"),
+            Shell::Zsh => vec![home.join(".zshrc")],
+            Shell::Bash => vec![home.join(".bashrc")],
+            Shell::Fish => vec![home.join(".config/fish/config.fish")],
+            Shell::Powershell if cfg!(windows) => {
+                let docs = dirs::document_dir()?;
+                powershell_windows_profiles(&docs).to_vec()
+            }
+            Shell::Powershell => {
+                vec![home.join(".config/powershell/Microsoft.PowerShell_profile.ps1")]
+            }
         })
     }
 
@@ -99,6 +107,17 @@ impl Shell {
     }
 }
 
+fn powershell_windows_profiles(docs: &Path) -> [PathBuf; 2] {
+    [
+        // PowerShell 7+
+        docs.join("PowerShell")
+            .join("Microsoft.PowerShell_profile.ps1"),
+        // Windows PowerShell 5.1
+        docs.join("WindowsPowerShell")
+            .join("Microsoft.PowerShell_profile.ps1"),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +127,21 @@ mod tests {
         let mut m = BTreeMap::new();
         m.insert("hi".to_string(), "echo 'yo'".to_string());
         assert_eq!(Shell::Zsh.render(&m), "alias hi='echo '\\''yo'\\'''\n");
+    }
+
+    #[test]
+    fn windows_powershell_profiles_cover_both_5_1_and_7() {
+        let docs = Path::new("/Users/example/Documents");
+        let profiles = powershell_windows_profiles(docs);
+        assert_eq!(
+            profiles[0],
+            docs.join("PowerShell")
+                .join("Microsoft.PowerShell_profile.ps1")
+        );
+        assert_eq!(
+            profiles[1],
+            docs.join("WindowsPowerShell")
+                .join("Microsoft.PowerShell_profile.ps1")
+        );
     }
 }
