@@ -123,9 +123,12 @@ step '5/5' 'Verifying SHA-256 checksum and installing...'
 ) || fail "SHA-256 checksum verification failed for $ASSET."
 ok 'Checksum verified (SHA-256)'
 
+if ! INSTALLED_VER=$("$TMP/$ASSET" --version); then
+  fail 'The downloaded binary cannot run on this CPU.' \
+    'The release may require CPU instructions that your machine does not support.'
+fi
 mkdir -p "$DEST"
 install -m 755 "$TMP/$ASSET" "$DEST/alfred-alias"
-INSTALLED_VER=$("$DEST/alfred-alias" --version 2>/dev/null || printf 'alfred-alias v%s' "$VERSION")
 ok "Installed $INSTALLED_VER to $DEST/alfred-alias"
 
 printf '\n'
