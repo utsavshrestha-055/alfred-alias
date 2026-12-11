@@ -13,6 +13,7 @@ use std::{
 use crate::theme;
 
 const REPO: &str = "utsavshrestha-055/alfred-alias";
+const LATEST_WEB: &str = "https://github.com/utsavshrestha-055/alfred-alias/releases/latest";
 const API: &str = "https://api.github.com/repos/utsavshrestha-055/alfred-alias/releases/latest";
 const DAY: u64 = 24 * 60 * 60;
 
@@ -61,9 +62,32 @@ pub fn version_is_newer(current: &str, candidate: &str) -> bool {
         _ => false,
     }
 }
+fn parse_tag_from_location(location: &str) -> Option<String> {
+    let (_, after) = location.split_once("/tag/")?;
+    let tag = after.split(['?', '#', '/']).next()?.trim();
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
 fn latest() -> Result<Release> {
+    if let Ok(resp) = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(4))
+        .redirects(0)
+        .build()
+        .get(LATEST_WEB)
+        .set("User-Agent", "alfred-alias")
+        .call()
+    {
+        if let Some(tag) = resp.header("location").and_then(parse_tag_from_location) {
+            return Ok(Release {
+                html_url: format!("https://github.com/{REPO}/releases/tag/{tag}"),
+                tag_name: tag,
+                body: None,
+            });
+        }
+    }
+
     ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
         .build()
         .get(API)
         .set("User-Agent", "alfred-alias")
@@ -72,18 +96,38 @@ fn latest() -> Result<Release> {
         .into_json()
         .context("GitHub returned an invalid release response")
 }
+
 fn release_for(version: &str) -> Result<Release> {
+    let clean = version.trim_start_matches('v');
+    let tag = format!("v{clean}");
+    let html_url = format!("https://github.com/{REPO}/releases/tag/{tag}");
+    // Verify the tag page exists on github.com without consuming REST API quota.
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(8))
         .build()
+        .head(&html_url)
+        .set("User-Agent", "alfred-alias")
+        .call()
+        .context("could not find that GitHub release")?;
+
+    // Best-effort fetch of release notes from the API (ignored if rate-limited).
+    let body = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(4))
+        .build()
         .get(&format!(
-            "https://api.github.com/repos/{REPO}/releases/tags/v{version}"
+            "https://api.github.com/repos/{REPO}/releases/tags/{tag}"
         ))
         .set("User-Agent", "alfred-alias")
         .call()
-        .context("could not find that GitHub release")?
-        .into_json()
-        .context("GitHub returned an invalid release response")
+        .ok()
+        .and_then(|r| r.into_json::<Release>().ok())
+        .and_then(|r| r.body);
+
+    Ok(Release {
+        tag_name: tag,
+        html_url,
+        body,
+    })
 }
 
 pub fn maybe_notify() {
@@ -468,5 +512,19 @@ mod tests {
         let line = render_progress_line(512 * 1024, Some(1024 * 1024));
         assert!(line.contains("50%"));
         assert!(line.contains("512.0 KB / 1.00 MB"));
+    }
+    #[test]
+    fn extracts_tag_from_github_redirect_location() {
+        assert_eq!(
+            parse_tag_from_location(
+                "https://github.com/utsavshrestha-055/alfred-alias/releases/tag/v0.1.11"
+            ),
+            Some("v0.1.11".to_string())
+        );
+        assert_eq!(
+            parse_tag_from_location("/utsavshrestha-055/alfred-alias/releases/tag/v1.2.3?foo=1"),
+            Some("v1.2.3".to_string())
+        );
+        assert_eq!(parse_tag_from_location("https://github.com/"), None);
     }
 }

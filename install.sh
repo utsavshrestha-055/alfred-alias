@@ -48,11 +48,15 @@ printf '%salfred-alias installer%s\n' "$C_ACCENT" "$C_RESET"
 
 if [ -z "$VERSION" ]; then
   step '1/5' 'Checking GitHub for the latest release...'
-  if ! RELEASE_JSON=$(curl -fsSL --retry 2 "https://api.github.com/repos/$REPO/releases/latest"); then
-    fail "Could not fetch a published release for $REPO." \
-      "Verify your internet connection, or build from source: git clone https://github.com/$REPO.git && cd alfred-alias && cargo build --release"
+  LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' --retry 2 "https://github.com/$REPO/releases/latest" 2>/dev/null || true)
+  VERSION=$(printf '%s' "$LATEST_URL" | sed -n 's|.*/tag/v\([^/?#]*\).*|\1|p')
+  if [ -z "$VERSION" ]; then
+    if ! RELEASE_JSON=$(curl -fsSL --retry 2 "https://api.github.com/repos/$REPO/releases/latest"); then
+      fail "Could not fetch a published release for $REPO." \
+        "Verify your internet connection, or build from source: git clone https://github.com/$REPO.git && cd alfred-alias && cargo build --release"
+    fi
+    VERSION=$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/p')
   fi
-  VERSION=$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/p')
   [ -n "$VERSION" ] || fail 'GitHub returned a release response without a vX.Y.Z tag.'
 else
   VERSION=${VERSION#v}

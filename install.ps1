@@ -28,7 +28,26 @@ Write-Host 'alfred-alias installer (Windows)' -ForegroundColor Yellow
 
 if (-not $version) {
   Write-Step '1/5' 'Checking GitHub for the latest release...'
-  $version = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name.TrimStart('v')
+  try {
+    $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+    $req.Method = 'GET'
+    $req.AllowAutoRedirect = $false
+    $req.UserAgent = 'alfred-alias-installer'
+    $resp = $req.GetResponse()
+    try {
+      $loc = $resp.Headers['Location']
+      if ($loc -match '/tag/v([^/?#]+)') {
+        $version = $Matches[1].Trim()
+      }
+    } finally {
+      $resp.Close()
+    }
+  } catch {
+    $version = $null
+  }
+  if (-not $version) {
+    $version = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name.TrimStart('v')
+  }
 } else {
   $version = $version.TrimStart('v')
   Write-Step '1/5' "Using requested release v$version..."
